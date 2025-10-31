@@ -289,7 +289,7 @@ def patched_forward_mmditx_fbc(
     return x
 
 
-def patched_inner_forward_chroma_fbc(self, img, img_ids, txt, txt_ids, timesteps, guidance=None):
+def patched_inner_forward_chroma_fbc(self, img, img_ids, txt, txt_ids, timesteps):
     # BlockCache version
     
     thisSigma = timesteps[0].item()
@@ -318,7 +318,7 @@ def patched_inner_forward_chroma_fbc(self, img, img_ids, txt, txt_ids, timesteps
         
     mod_index_length = nb_double_block*12 + nb_single_block*3 + 2
     distill_timestep = timestep_embedding_chroma(timesteps.detach().clone(), 16).to(device=device, dtype=dtype)
-    distil_guidance = timestep_embedding_chroma(guidance.detach().clone(), 16).to(device=device, dtype=dtype)
+    distil_guidance = timestep_embedding_chroma(torch.zeros_like(timesteps), 16).to(device=device, dtype=dtype)
     modulation_index = timestep_embedding_chroma(torch.arange(mod_index_length), 32).to(device=device, dtype=dtype)
     modulation_index = modulation_index.unsqueeze(0).repeat(img.shape[0], 1, 1)
     timestep_guidance = torch.cat([distill_timestep, distil_guidance], dim=1).unsqueeze(1).repeat(1, mod_index_length, 1)
@@ -327,7 +327,6 @@ def patched_inner_forward_chroma_fbc(self, img, img_ids, txt, txt_ids, timesteps
     mod_vectors_dict = self.distribute_modulations(mod_vectors, nb_single_block, nb_double_block)
         
     txt = self.txt_in(txt)
-    del guidance
     ids = torch.cat((txt_ids, img_ids), dim=1)
     del txt_ids, img_ids
     pe = self.pe_embedder(ids)
@@ -699,7 +698,7 @@ def patched_forward_mmditx_tc(
     return x
 
 
-def patched_inner_forward_chroma_tc(self, img, img_ids, txt, txt_ids, timesteps, guidance=None):
+def patched_inner_forward_chroma_tc(self, img, img_ids, txt, txt_ids, timesteps):
     # TeaCache version
 
     thisSigma = timesteps[0].item()
@@ -728,7 +727,7 @@ def patched_inner_forward_chroma_tc(self, img, img_ids, txt, txt_ids, timesteps,
         
     mod_index_length = nb_double_block*12 + nb_single_block*3 + 2
     distill_timestep = timestep_embedding_chroma(timesteps.detach().clone(), 16).to(device=device, dtype=dtype)
-    distil_guidance = timestep_embedding_chroma(guidance.detach().clone(), 16).to(device=device, dtype=dtype)
+    distil_guidance = timestep_embedding_chroma(torch.zeros_like(timesteps), 16).to(device=device, dtype=dtype)
     modulation_index = timestep_embedding_chroma(torch.arange(mod_index_length), 32).to(device=device, dtype=dtype)
     modulation_index = modulation_index.unsqueeze(0).repeat(img.shape[0], 1, 1)
     timestep_guidance = torch.cat([distill_timestep, distil_guidance], dim=1).unsqueeze(1).repeat(1, mod_index_length, 1)
@@ -737,7 +736,6 @@ def patched_inner_forward_chroma_tc(self, img, img_ids, txt, txt_ids, timesteps,
     mod_vectors_dict = self.distribute_modulations(mod_vectors, nb_single_block, nb_double_block)
         
     txt = self.txt_in(txt)
-    del guidance
     ids = torch.cat((txt_ids, img_ids), dim=1)
     del txt_ids, img_ids
     pe = self.pe_embedder(ids)
