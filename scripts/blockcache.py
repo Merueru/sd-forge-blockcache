@@ -91,6 +91,56 @@ class BlockCache(scripts.Script):
 
         return [enabled, method, threshold, nocache_steps, max_cached, always_last]
 
+    @staticmethod
+    def reset_runtime_cache(p=None, x=None):
+        setattr(BlockCache, "index", 0)
+        setattr(BlockCache, "distance", [0])
+        setattr(BlockCache, "this_step", 0)
+        if p is not None:
+            last_step = p.hr_second_pass_steps if getattr(p, "is_hr_pass", False) else p.steps
+        else:
+            last_step = 0
+        setattr(BlockCache, "last_step", last_step)
+        setattr(BlockCache, "residual", [None])
+        setattr(BlockCache, "previous", [None])
+        setattr(BlockCache, "previousSigma", None)
+        setattr(BlockCache, "skipped", [0])
+        setattr(BlockCache, "sampling_signature", (
+            getattr(p, "is_hr_pass", False),
+            tuple(x.shape) if x is not None else None,
+            getattr(p, "hr_upscale_to_x", None),
+            getattr(p, "hr_upscale_to_y", None),
+            getattr(p, "hr_scale", None),
+            getattr(p, "hr_upscaler", None),
+        ))
+
+    @staticmethod
+    def reset_cache_slot(index):
+        BlockCache.distance[index] = 0
+        BlockCache.residual[index] = None
+        BlockCache.previous[index] = None
+        BlockCache.skipped[index] = 0
+
+    @staticmethod
+    def clear_runtime_attrs():
+        for attr in (
+            "index",
+            "threshold",
+            "nocache_steps",
+            "skip_limit",
+            "always_last",
+            "distance",
+            "this_step",
+            "last_step",
+            "residual",
+            "previous",
+            "previousSigma",
+            "skipped",
+            "sampling_signature",
+        ):
+            if hasattr(BlockCache, attr):
+                delattr(BlockCache, attr)
+
 
     def process(self, p, *args):
         enabled, method, threshold, nocache_steps, max_cached, always_last = args
@@ -137,14 +187,7 @@ class BlockCache(scripts.Script):
         #   possibly many passes through the forward method on each step: cond, uncond, PAG, SAG, TRAsce, SLG, 
 
         if enabled:
-            setattr(BlockCache, "index", 0)
-            setattr(BlockCache, "distance", [0])
-            setattr(BlockCache, "this_step", 0)
-            setattr(BlockCache, "last_step", p.hr_second_pass_steps if p.is_hr_pass else p.steps)
-            setattr(BlockCache, "residual", [None])
-            setattr(BlockCache, "previous", [None])
-            setattr(BlockCache, "previousSigma", None)
-            setattr(BlockCache, "skipped", [0])
+            BlockCache.reset_runtime_cache(p, kwargs.get("x"))
 
 
     def post_sample (self, params, ps, *args):
@@ -161,18 +204,7 @@ class BlockCache(scripts.Script):
             if MMDiTX is not None:
                 MMDiTX.forward = BlockCache.original_forward_mmditx
 
-            delattr(BlockCache, "index")
-            delattr(BlockCache, "threshold")
-            delattr(BlockCache, "nocache_steps")
-            delattr(BlockCache, "skip_limit")
-            delattr(BlockCache, "always_last")
-            delattr(BlockCache, "distance")
-            delattr(BlockCache, "this_step")
-            delattr(BlockCache, "last_step")
-            delattr(BlockCache, "residual")
-            delattr(BlockCache, "previous")
-            delattr(BlockCache, "previousSigma")
-            delattr(BlockCache, "skipped")
+            BlockCache.clear_runtime_attrs()
 
 
 #   patches forward, with inline forward_with_concat
@@ -464,6 +496,18 @@ def patched_inner_forward_flux_fbc(self, img, img_ids, txt, txt_ids, timesteps, 
 def patched_forward_unet_fbc(self, x, timesteps=None, context=None, y=None, control=None, transformer_options={}, **kwargs):
     # BlockCache version
 
+    if not hasattr(BlockCache, "previousSigma"):
+        return BlockCache.original_forward_unet(
+            self,
+            x,
+            timesteps=timesteps,
+            context=context,
+            y=y,
+            control=control,
+            transformer_options=transformer_options,
+            **kwargs,
+        )
+
     thisSigma = transformer_options["sigmas"][0].item()
     if BlockCache.previousSigma == thisSigma:
         BlockCache.index += 1
@@ -527,6 +571,20 @@ def patched_forward_unet_fbc(self, x, timesteps=None, context=None, y=None, cont
             else:
                 skip_check = True
             if previous is None or residual is None:
+                skip_check = False
+            if previous is not None and previous.shape != h.shape:
+                BlockCache.reset_cache_slot(index)
+                previous = None
+                residual = None
+                distance = 0
+                skipped = 0
+                skip_check = False
+            if residual is not None and residual.shape != original_h.shape:
+                BlockCache.reset_cache_slot(index)
+                previous = None
+                residual = None
+                distance = 0
+                skipped = 0
                 skip_check = False
             if BlockCache.skip_limit > 0 and skipped >= BlockCache.skip_limit:
                 skip_check = False
@@ -1009,4 +1067,3 @@ def patched_forward_unet_tc(self, x, timesteps=None, context=None, y=None, contr
     BlockCache.skipped[index]  = skipped
 
     return h.type(x.dtype)
-
